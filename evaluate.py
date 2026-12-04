@@ -16,7 +16,8 @@ import sys
 
 import numpy as np
 
-from data import load_subject
+from data import download, load_subject
+from edf import read_edf
 from features import log_band_features
 from logreg import LogisticRegression
 
@@ -56,10 +57,25 @@ def cross_subject(feats, labels):
     return out
 
 
-def run(data_dir):
+# Second experiment, declared before it was run: only the three channels over
+# the motor cortex (C3, Cz, C4). Indices into the 64-channel EEGMMIDB montage.
+MOTOR_CHANNELS = (8, 10, 12)
+
+
+def check_motor_channels(data_dir):
+    """Confirm indices 8, 10, 12 really are C3, Cz, C4 in this dataset."""
+    labels = [l.strip(".").upper() for l in read_edf(download(1, 4, data_dir))["labels"]]
+    got = tuple(labels[i] for i in MOTOR_CHANNELS)
+    if got != ("C3", "CZ", "C4"):
+        raise SystemExit(f"unexpected channel labels at {MOTOR_CHANNELS}: {got}")
+
+
+def run(data_dir, channels=None):
     feats, labels = {}, {}
     for s in SUBJECTS:
         X, y = load_subject(s, data_dir)
+        if channels is not None:
+            X = X[:, list(channels), :]
         feats[s] = log_band_features(X, FS)
         labels[s] = y
         print(f"subject {s}: {len(y)} epochs ({int((y == 0).sum())} left, {int((y == 1).sum())} right)", flush=True)
@@ -95,8 +111,8 @@ def run(data_dir):
     }
 
 
-def to_markdown(r):
-    lines = ["# Results (exactly as produced by `python evaluate.py`)", "",
+def to_markdown(r, title="Results (exactly as produced by `python evaluate.py`)"):
+    lines = ["# " + title, "",
              f"Subjects {r['subjects'][0]}-{r['subjects'][-1]}, {r['total_epochs']} epochs total, "
              "left vs right fist imagery. Chance is 50%.", "",
              "| subject | epochs | within-subject | cross-subject | within (shuffled labels) | cross (shuffled labels) |",
@@ -112,10 +128,19 @@ def to_markdown(r):
 
 
 if __name__ == "__main__":
-    data_dir = sys.argv[1] if len(sys.argv) > 1 else "data"
-    res = run(data_dir)
-    with open("results.json", "w") as f:
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    data_dir = args[0] if args else "data"
+    if "--motor-channels" in sys.argv:
+        check_motor_channels(data_dir)
+        res = run(data_dir, channels=MOTOR_CHANNELS)
+        res["channels"] = ["C3", "Cz", "C4"]
+        stem = "results_motor_channels"
+        title = "Results, motor-cortex channels only (C3, Cz, C4), exactly as produced by `python evaluate.py --motor-channels`"
+    else:
+        res = run(data_dir)
+        stem, title = "results", "Results (exactly as produced by `python evaluate.py`)"
+    with open(stem + ".json", "w") as f:
         json.dump(res, f, indent=2)
-    with open("results.md", "w") as f:
-        f.write(to_markdown(res))
-    print(to_markdown(res))
+    with open(stem + ".md", "w") as f:
+        f.write(to_markdown(res, title))
+    print(to_markdown(res, title))
